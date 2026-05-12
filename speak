@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+PIPER="$SCRIPT_DIR/venv/bin/piper"
+VOICE="${CLAUDE_SPEAK_VOICE:-$SCRIPT_DIR/voices/de_DE-thorsten-medium.onnx}"
+
+STATE="$HOME/.cache/claude-speak"
+mkdir -p "$STATE"
+PIDFILE="$STATE/playing.pid"
+TEXTFILE="$STATE/text.txt"
+
+stop_playback() {
+    if [[ -f "$PIDFILE" ]]; then
+        local pgid
+        pgid=$(cat "$PIDFILE" 2>/dev/null || true)
+        if [[ -n "${pgid:-}" ]]; then
+            kill -TERM -"$pgid" 2>/dev/null || true
+        fi
+        rm -f "$PIDFILE"
+    fi
+}
+
+if [[ "${1:-}" == "--stop" ]]; then
+    stop_playback
+    exit 0
+fi
+
+stop_playback
+
+cat > "$TEXTFILE.raw"
+
+python3 - "$TEXTFILE.raw" "$TEXTFILE" <<'PYEOF'
+import re, sys
+with open(sys.argv[1]) as f:
+    t = f.read()
+t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
+t = re.sub(r"`([^`]*)`", r"\1", t)
+t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
+t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)
+t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+t = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", t)
+t = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"\1", t)
+t = re.sub(r"^#+\s*", "", t, flags=re.MULTILINE)
+t = re.sub(r"^\s*[-*+]\s+", "", t, flags=re.MULTILINE)
+t = re.sub(r"^\s*\d+\.\s+", "", t, flags=re.MULTILINE)
+t = re.sub(r"\n{2,}", ". ", t)
+t = re.sub(r"\s+", " ", t).strip()
+with open(sys.argv[2], "w") as f:
+    f.write(t)
+PYEOF
+
+rm -f "$TEXTFILE.raw"
+
+[[ ! -s "$TEXTFILE" ]] && exit 0
+
+setsid bash -c "
+    echo \$\$ > '$PIDFILE'
+    '$PIPER' --model '$VOICE' --output-raw < '$TEXTFILE' 2>/dev/null \
+        | paplay --raw --rate=22050 --format=s16le --channels=1
+    rm -f '$PIDFILE'
+" >/dev/null 2>&1 < /dev/null &
+disown

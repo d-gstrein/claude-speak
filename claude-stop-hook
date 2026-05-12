@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SPEAK="$SCRIPT_DIR/speak"
+
+STATE="$HOME/.cache/claude-speak"
+mkdir -p "$STATE"
+INFILE="$STATE/hook-input.json"
+
+cat > "$INFILE"
+
+TEXT=$(python3 - "$INFILE" <<'PYEOF'
+import json, sys
+
+with open(sys.argv[1]) as f:
+    data = json.load(f)
+path = data.get("transcript_path")
+if not path:
+    sys.exit(0)
+
+last_text = ""
+try:
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except Exception:
+                continue
+            if entry.get("type") != "assistant":
+                continue
+            msg = entry.get("message", {})
+            parts = []
+            for c in msg.get("content", []):
+                if isinstance(c, dict) and c.get("type") == "text":
+                    t = c.get("text", "")
+                    if t:
+                        parts.append(t)
+            if parts:
+                last_text = "\n".join(parts)
+except FileNotFoundError:
+    sys.exit(0)
+
+print(last_text)
+PYEOF
+)
+
+[[ -z "${TEXT// /}" ]] && exit 0
+
+printf '%s' "$TEXT" | "$SPEAK"
