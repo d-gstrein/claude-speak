@@ -33,10 +33,29 @@ stop_playback
 cat > "$TEXTFILE.raw"
 
 python3 - "$TEXTFILE.raw" "$TEXTFILE" "$MIN_CHARS" <<'PYEOF'
-import re, sys, os
+import re, sys, os, unicodedata
 src, dst, min_chars = sys.argv[1], sys.argv[2], int(sys.argv[3])
 with open(src) as f:
     t = f.read()
+
+# Emojis, Pfeile, Dingbats und andere Deko-Symbole entfernen
+def _drop_symbol(c):
+    cp = ord(c)
+    if 0x2190 <= cp <= 0x21FF: return True     # Pfeile
+    if 0x2300 <= cp <= 0x23FF: return True     # Misc Technical
+    if 0x2460 <= cp <= 0x24FF: return True     # Enclosed Alphanumerics
+    if 0x2500 <= cp <= 0x257F: return True     # Box Drawing
+    if 0x2580 <= cp <= 0x259F: return True     # Block Elements
+    if 0x25A0 <= cp <= 0x25FF: return True     # Geometric Shapes
+    if 0x2600 <= cp <= 0x27BF: return True     # Misc Symbols + Dingbats (✅ ✗ ★)
+    if 0x2B00 <= cp <= 0x2BFF: return True     # Misc Symbols and Arrows (⭐)
+    if 0x1F000 <= cp <= 0x1FAFF: return True   # Emoji-Blöcke
+    if unicodedata.category(c) == "So": return True
+    return False
+t = "".join(" " if _drop_symbol(c) else c for c in t)
+
+# #1, #2, … → "Punkt 1", "Punkt 2"
+t = re.sub(r"#(\d+)", r"Punkt \1", t)
 
 # Markdown
 t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
