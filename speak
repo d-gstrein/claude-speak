@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 PIPER="$SCRIPT_DIR/venv/bin/piper"
 VOICE="${CLAUDE_SPEAK_VOICE:-$SCRIPT_DIR/voices/de_DE-thorsten-medium.onnx}"
+LENGTH_SCALE="${CLAUDE_SPEAK_LENGTH_SCALE:-1.0}"
+MIN_CHARS="${CLAUDE_SPEAK_MIN_CHARS:-0}"
 
 STATE="$HOME/.cache/claude-speak"
 mkdir -p "$STATE"
@@ -30,12 +32,14 @@ stop_playback
 
 cat > "$TEXTFILE.raw"
 
-python3 - "$TEXTFILE.raw" "$TEXTFILE" <<'PYEOF'
-import re, sys
-with open(sys.argv[1]) as f:
+python3 - "$TEXTFILE.raw" "$TEXTFILE" "$MIN_CHARS" <<'PYEOF'
+import re, sys, os
+src, dst, min_chars = sys.argv[1], sys.argv[2], int(sys.argv[3])
+with open(src) as f:
     t = f.read()
+
+# Markdown
 t = re.sub(r"```.*?```", " ", t, flags=re.DOTALL)
-t = re.sub(r"`([^`]*)`", r"\1", t)
 t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", t)
 t = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", t)
 t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
@@ -44,10 +48,49 @@ t = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"\1", t)
 t = re.sub(r"^#+\s*", "", t, flags=re.MULTILINE)
 t = re.sub(r"^\s*[-*+]\s+", "", t, flags=re.MULTILINE)
 t = re.sub(r"^\s*\d+\.\s+", "", t, flags=re.MULTILINE)
+
+# URLs ganz raus (Kontext liefert oft schon „der Link …")
+t = re.sub(r"\s*https?://\S+", "", t)
+
+# Lange Hex-Hashes/IDs wegwerfen (>=7)
+t = re.sub(r"\b[a-f0-9]{7,}\b", "", t, flags=re.IGNORECASE)
+
+# Datei:Zeile → nur Dateiname (Zeile weg)
+t = re.sub(r"([\w.\-]+\.\w+):\d+(?:-\d+)?", r"\1", t)
+
+# Pfade auf Basename reduzieren
+t = re.sub(r"(?:[/~][\w./\-]+)", lambda m: os.path.basename(m.group(0)), t)
+
+# Inline-Code (`...`) bleibt als Text
+t = re.sub(r"`([^`]*)`", r"\1", t)
+
+# Bekannte Datei-Endungen besser aussprechbar machen
+ext_map = {
+    "py": " Python", "sh": " Shell", "md": " Markdown", "json": " JSON",
+    "yaml": " YAML", "yml": " YAML", "ts": " TypeScript", "tsx": " TSX",
+    "js": " JavaScript", "html": " HTML", "css": " CSS",
+    "wav": " WAV", "mp3": " MP3", "onnx": " ONNX", "php": " PHP",
+}
+def ext_replace(m):
+    name, ext = m.group(1), m.group(2).lower()
+    if ext in ext_map:
+        return f"{name}{ext_map[ext]}"
+    return m.group(0)
+t = re.sub(r"\b([\w\-]+)\.(\w{1,5})\b", ext_replace, t)
+
+# Sätze splitten (eine Zeile pro Satz → Piper streamt)
 t = re.sub(r"\n{2,}", ". ", t)
 t = re.sub(r"\s+", " ", t).strip()
-with open(sys.argv[2], "w") as f:
-    f.write(t)
+
+if len(t) < min_chars:
+    sys.exit(0)
+
+sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9])", t)
+sentences = [s.strip() for s in sentences if s.strip()]
+
+with open(dst, "w") as f:
+    for s in sentences:
+        f.write(s + "\n")
 PYEOF
 
 rm -f "$TEXTFILE.raw"
@@ -56,7 +99,7 @@ rm -f "$TEXTFILE.raw"
 
 setsid bash -c "
     echo \$\$ > '$PIDFILE'
-    '$PIPER' --model '$VOICE' --output-raw < '$TEXTFILE' 2>/dev/null \
+    '$PIPER' --model '$VOICE' --length-scale $LENGTH_SCALE --output-raw < '$TEXTFILE' 2>/dev/null \
         | paplay --raw --rate=22050 --format=s16le --channels=1
     rm -f '$PIDFILE'
 " >/dev/null 2>&1 < /dev/null &
