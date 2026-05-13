@@ -6,6 +6,7 @@ PIPER="$SCRIPT_DIR/venv/bin/piper"
 VOICE="${CLAUDE_SPEAK_VOICE:-$SCRIPT_DIR/voices/de_DE-thorsten-medium.onnx}"
 LENGTH_SCALE="${CLAUDE_SPEAK_LENGTH_SCALE:-1.0}"
 MIN_CHARS="${CLAUDE_SPEAK_MIN_CHARS:-0}"
+TRUNCATE_CHARS="${CLAUDE_SPEAK_TRUNCATE_CHARS:-300}"
 
 STATE="$HOME/.cache/claude-speak"
 mkdir -p "$STATE"
@@ -32,9 +33,9 @@ stop_playback
 
 cat > "$TEXTFILE.raw"
 
-python3 - "$TEXTFILE.raw" "$TEXTFILE" "$MIN_CHARS" <<'PYEOF'
+python3 - "$TEXTFILE.raw" "$TEXTFILE" "$MIN_CHARS" "$TRUNCATE_CHARS" <<'PYEOF'
 import re, sys, os, unicodedata
-src, dst, min_chars = sys.argv[1], sys.argv[2], int(sys.argv[3])
+src, dst, min_chars, truncate_chars = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 with open(src) as f:
     t = f.read()
 
@@ -106,6 +107,10 @@ if len(t) < min_chars:
 
 sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9])", t)
 sentences = [s.strip() for s in sentences if s.strip()]
+
+# Bei langen Antworten nur den ersten Satz vorlesen
+if truncate_chars > 0 and len(t) > truncate_chars:
+    sentences = sentences[:1]
 
 with open(dst, "w") as f:
     for s in sentences:
