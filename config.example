@@ -1,7 +1,19 @@
 # Konfiguration für claude-speak
 # Nach ~/.config/claude-speak/config kopieren. Wird vom speak-Script gesourct (Bash-Syntax).
 
-# Stimme: Name in voices/ (ohne .onnx) oder absoluter Pfad zur .onnx
+# Engine: edge (Microsoft-Stimmen, online, beste Qualität) oder piper (lokal, offline)
+# Bei edge ohne Netz fällt das Script automatisch auf die Piper-Stimme zurück.
+CLAUDE_SPEAK_ENGINE=edge
+
+# Edge-Stimme. Weiblich: de-DE-KatjaNeural, de-DE-SeraphinaMultilingualNeural, de-DE-AmalaNeural,
+# de-AT-IngridNeural (österreichisch), de-CH-LeniNeural. Männlich: de-DE-ConradNeural, de-AT-JonasNeural
+CLAUDE_SPEAK_EDGE_VOICE=de-DE-KatjaNeural
+
+# Edge-Tempo und Tonhöhe
+CLAUDE_SPEAK_EDGE_RATE=+0%
+CLAUDE_SPEAK_EDGE_PITCH=+0Hz
+
+# Piper-Stimme: Name in voices/ (ohne .onnx) oder absoluter Pfad zur .onnx
 # Weiblich deutsch: de_DE-kerstin-low, de_DE-ramona-low, de_DE-eva_k-x_low
 # Männlich deutsch: de_DE-thorsten-medium, de_DE-thorsten-high, de_DE-karlsson-low, de_DE-pavoque-low
 # Multi-Speaker:    de_DE-mls-medium (236 Sprecher, siehe CLAUDE_SPEAK_SPEAKER)

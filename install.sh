@@ -8,6 +8,10 @@ VOICE_NAME="${CLAUDE_SPEAK_VOICE_NAME:-de_DE-kerstin-low}"
 VOICE_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main"
 VOICE_PATH="${CLAUDE_SPEAK_VOICE_PATH:-de/de_DE/kerstin/low}"
 
+for tool in paplay ffplay; do
+    command -v "$tool" >/dev/null || echo "WARNUNG: $tool fehlt (paplay: pulseaudio-utils, ffplay: ffmpeg)"
+done
+
 echo "==> Setup venv"
 python3 -m venv venv
 ./venv/bin/pip install --upgrade pip

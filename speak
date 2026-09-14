@@ -6,9 +6,22 @@ PIPER="$SCRIPT_DIR/venv/bin/piper"
 
 # Optionale Nutzer-Konfiguration (überschreibt die Defaults unten)
 CONFIG_FILE="${CLAUDE_SPEAK_CONFIG:-$HOME/.config/claude-speak/config}"
-[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
+if [[ -f "$CONFIG_FILE" ]]; then
+    # Nur Werte übernehmen, die nicht schon per Umgebung gesetzt sind (Umgebung > Konfigdatei > Default)
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[[:space:]]*(CLAUDE_SPEAK_[A-Z_]+)=(.*)$ ]] || continue
+        key="${BASH_REMATCH[1]}"
+        [[ -n "${!key:-}" ]] && continue
+        val="${BASH_REMATCH[2]}"; val="${val%\"}"; val="${val#\"}"
+        export "$key=$val"
+    done < "$CONFIG_FILE"
+fi
 
-VOICE="${CLAUDE_SPEAK_VOICE:-de_DE-kerstin-low}"
+ENGINE="${CLAUDE_SPEAK_ENGINE:-edge}"           # edge (Microsoft, online) oder piper (lokal)
+EDGE_VOICE="${CLAUDE_SPEAK_EDGE_VOICE:-de-DE-KatjaNeural}"
+EDGE_RATE="${CLAUDE_SPEAK_EDGE_RATE:-+0%}"        # Tempo, z. B. +10% oder -5%
+EDGE_PITCH="${CLAUDE_SPEAK_EDGE_PITCH:-+0Hz}"
+VOICE="${CLAUDE_SPEAK_VOICE:-de_DE-kerstin-low}"  # Piper-Stimme (auch Fallback ohne Netz)
 SPEAKER="${CLAUDE_SPEAK_SPEAKER:-0}"              # Speaker-ID bei Multi-Speaker-Modellen (z. B. mls)
 LENGTH_SCALE="${CLAUDE_SPEAK_LENGTH_SCALE:-1.0}"  # <1 schneller, >1 langsamer
 SENTENCE_SILENCE="${CLAUDE_SPEAK_SENTENCE_SILENCE:-0.2}"
@@ -26,11 +39,13 @@ usage() {
 Nutzung: echo "Text" | claude-speak [Optionen]
 
   --stop                Laufende Wiedergabe stoppen
-  --voice NAME|PFAD     Stimme (Name in voices/ oder Pfad zur .onnx)
-  --speaker ID          Speaker-ID bei Multi-Speaker-Modellen
-  --speed FAKTOR        Tempo (1.0 normal, 0.9 schneller, 1.2 langsamer)
+  --engine edge|piper   TTS-Engine (edge = Microsoft online, piper = lokal)
+  --voice NAME          Stimme: Edge-Name (de-DE-KatjaNeural) oder Piper-Name/-Pfad
+  --speaker ID          Speaker-ID bei Piper-Multi-Speaker-Modellen
+  --speed FAKTOR        Piper-Tempo (1.0 normal, 0.9 schneller, 1.2 langsamer)
+  --rate PROZENT        Edge-Tempo, z. B. +10% oder -5%
   --full                Nicht kürzen, ganze Antwort vorlesen
-  --list-voices         Verfügbare Stimmen anzeigen
+  --list-voices         Verfügbare Stimmen anzeigen (Piper lokal, Edge deutsch)
   --help
 
 Konfigurationsdatei: $CONFIG_FILE
@@ -51,16 +66,23 @@ stop_playback() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --stop) stop_playback; exit 0 ;;
-        --voice) VOICE="$2"; shift 2 ;;
+        --engine) ENGINE="$2"; shift 2 ;;
+        --voice)
+            if [[ "$2" == *Neural* ]]; then ENGINE=edge; EDGE_VOICE="$2"; else ENGINE=piper; VOICE="$2"; fi
+            shift 2 ;;
         --speaker) SPEAKER="$2"; shift 2 ;;
         --speed) LENGTH_SCALE="$2"; shift 2 ;;
+        --rate) EDGE_RATE="$2"; shift 2 ;;
         --full) TRUNCATE_CHARS=0; shift ;;
         --list-voices)
+            echo "Edge (online, aktiv: $EDGE_VOICE):"
+            "$SCRIPT_DIR/venv/bin/edge-tts" --list-voices 2>/dev/null | grep -E "^de-" | awk '{print "  " $1 "  " $2}' || echo "  (nicht erreichbar)"
+            echo "Piper (lokal, aktiv: $VOICE):"
             for f in "$SCRIPT_DIR"/voices/*.onnx; do
                 n=$(basename "$f" .onnx)
                 sp=$(python3 -c "import json;print(json.load(open('$f.json')).get('num_speakers',1))" 2>/dev/null || echo "?")
                 [[ "$n" == "$VOICE" ]] && mark="*" || mark=" "
-                printf '%s %-36s %s Speaker\n' "$mark" "$n" "$sp"
+                printf '  %s %-36s %s Speaker\n' "$mark" "$n" "$sp"
             done
             exit 0 ;;
         -h|--help) usage; exit 0 ;;
@@ -194,11 +216,8 @@ rm -f "$TEXTFILE.raw"
 
 [[ ! -s "$TEXTFILE" ]] && exit 0
 
-setsid bash -c "
-    echo \$\$ > '$PIDFILE'
-    '$PIPER' --model '$VOICE' --speaker '$SPEAKER' --length-scale '$LENGTH_SCALE' \
-        --sentence-silence '$SENTENCE_SILENCE' --volume '$VOLUME' --output-raw < '$TEXTFILE' 2>/dev/null \
-        | paplay --raw --rate='$RATE' --format=s16le --channels=1
-    rm -f '$PIDFILE'
-" >/dev/null 2>&1 < /dev/null &
+# Wiedergabe läuft abgekoppelt in eigener Prozessgruppe (Stop per kill -TERM -PGID)
+export SCRIPT_DIR PIPER VOICE SPEAKER LENGTH_SCALE SENTENCE_SILENCE VOLUME RATE \
+       ENGINE EDGE_VOICE EDGE_RATE EDGE_PITCH TEXTFILE PIDFILE STATE
+setsid bash "$SCRIPT_DIR/play" >/dev/null 2>&1 < /dev/null &
 disown

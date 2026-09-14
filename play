@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Wird von `speak` per setsid gestartet. Erwartet die Parameter als Umgebungsvariablen.
+echo $$ > "$PIDFILE"
+trap 'rm -f "$PIDFILE"' EXIT
+
+play_piper() {
+    "$PIPER" --model "$VOICE" --speaker "$SPEAKER" --length-scale "$LENGTH_SCALE" \
+        --sentence-silence "$SENTENCE_SILENCE" --volume "$VOLUME" --output-raw < "$TEXTFILE" 2>/dev/null \
+        | paplay --raw --rate="$RATE" --format=s16le --channels=1
+}
+
+play_edge() {
+    # Streamt MP3 → ffplay. Exit 3 des Streamers = kein Audio erhalten (Netz/Stimme) → Piper-Fallback.
+    "$SCRIPT_DIR/venv/bin/python3" "$SCRIPT_DIR/edge_stream.py" \
+        --voice "$EDGE_VOICE" --rate "$EDGE_RATE" --pitch "$EDGE_PITCH" < "$TEXTFILE" 2>>"$STATE/edge.log" \
+        | ffplay -nodisp -autoexit -loglevel quiet -f mp3 -i - >/dev/null 2>&1
+    if [[ ${PIPESTATUS[0]} -eq 3 ]]; then
+        echo "$(date '+%F %T') Edge fehlgeschlagen, Fallback auf Piper ($VOICE)" >> "$STATE/edge.log"
+        play_piper
+    fi
+}
+
+if [[ "$ENGINE" == "edge" ]]; then play_edge; else play_piper; fi
