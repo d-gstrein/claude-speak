@@ -4,9 +4,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 cd "$SCRIPT_DIR"
 
-VOICE_NAME="${CLAUDE_SPEAK_VOICE_NAME:-de_DE-thorsten-medium}"
+VOICE_NAME="${CLAUDE_SPEAK_VOICE_NAME:-de_DE-kerstin-low}"
 VOICE_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main"
-VOICE_PATH="${CLAUDE_SPEAK_VOICE_PATH:-de/de_DE/thorsten/medium}"
+VOICE_PATH="${CLAUDE_SPEAK_VOICE_PATH:-de/de_DE/kerstin/low}"
 
 echo "==> Setup venv"
 python3 -m venv venv

@@ -1,0 +1,26 @@
+# Konfiguration für claude-speak
+# Nach ~/.config/claude-speak/config kopieren. Wird vom speak-Script gesourct (Bash-Syntax).
+
+# Stimme: Name in voices/ (ohne .onnx) oder absoluter Pfad zur .onnx
+# Weiblich deutsch: de_DE-kerstin-low, de_DE-ramona-low, de_DE-eva_k-x_low
+# Männlich deutsch: de_DE-thorsten-medium, de_DE-thorsten-high, de_DE-karlsson-low, de_DE-pavoque-low
+# Multi-Speaker:    de_DE-mls-medium (236 Sprecher, siehe CLAUDE_SPEAK_SPEAKER)
+CLAUDE_SPEAK_VOICE=de_DE-kerstin-low
+
+# Speaker-ID bei Multi-Speaker-Modellen (bei Single-Speaker-Modellen ignoriert)
+CLAUDE_SPEAK_SPEAKER=0
+
+# Tempo: 1.0 normal, 0.9 etwas schneller, 1.2 langsamer
+CLAUDE_SPEAK_LENGTH_SCALE=1.0
+
+# Pause zwischen Sätzen in Sekunden
+CLAUDE_SPEAK_SENTENCE_SILENCE=0.2
+
+# Lautstärke-Faktor
+CLAUDE_SPEAK_VOLUME=1.0
+
+# Antworten kürzer als MIN_CHARS werden nicht vorgelesen
+CLAUDE_SPEAK_MIN_CHARS=0
+
+# Antworten länger als TRUNCATE_CHARS: nur den ersten Satz vorlesen (0 = alles)
+CLAUDE_SPEAK_TRUNCATE_CHARS=300

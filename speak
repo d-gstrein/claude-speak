@@ -3,8 +3,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 PIPER="$SCRIPT_DIR/venv/bin/piper"
-VOICE="${CLAUDE_SPEAK_VOICE:-$SCRIPT_DIR/voices/de_DE-thorsten-medium.onnx}"
-LENGTH_SCALE="${CLAUDE_SPEAK_LENGTH_SCALE:-1.0}"
+
+# Optionale Nutzer-Konfiguration (überschreibt die Defaults unten)
+CONFIG_FILE="${CLAUDE_SPEAK_CONFIG:-$HOME/.config/claude-speak/config}"
+[[ -f "$CONFIG_FILE" ]] && source "$CONFIG_FILE"
+
+VOICE="${CLAUDE_SPEAK_VOICE:-de_DE-kerstin-low}"
+SPEAKER="${CLAUDE_SPEAK_SPEAKER:-0}"              # Speaker-ID bei Multi-Speaker-Modellen (z. B. mls)
+LENGTH_SCALE="${CLAUDE_SPEAK_LENGTH_SCALE:-1.0}"  # <1 schneller, >1 langsamer
+SENTENCE_SILENCE="${CLAUDE_SPEAK_SENTENCE_SILENCE:-0.2}"
+VOLUME="${CLAUDE_SPEAK_VOLUME:-1.0}"
 MIN_CHARS="${CLAUDE_SPEAK_MIN_CHARS:-0}"
 TRUNCATE_CHARS="${CLAUDE_SPEAK_TRUNCATE_CHARS:-300}"
 
@@ -12,6 +20,22 @@ STATE="$HOME/.cache/claude-speak"
 mkdir -p "$STATE"
 PIDFILE="$STATE/playing.pid"
 TEXTFILE="$STATE/text.txt"
+
+usage() {
+    cat <<USAGE
+Nutzung: echo "Text" | claude-speak [Optionen]
+
+  --stop                Laufende Wiedergabe stoppen
+  --voice NAME|PFAD     Stimme (Name in voices/ oder Pfad zur .onnx)
+  --speaker ID          Speaker-ID bei Multi-Speaker-Modellen
+  --speed FAKTOR        Tempo (1.0 normal, 0.9 schneller, 1.2 langsamer)
+  --full                Nicht kürzen, ganze Antwort vorlesen
+  --list-voices         Verfügbare Stimmen anzeigen
+  --help
+
+Konfigurationsdatei: $CONFIG_FILE
+USAGE
+}
 
 stop_playback() {
     if [[ -f "$PIDFILE" ]]; then
@@ -24,10 +48,40 @@ stop_playback() {
     fi
 }
 
-if [[ "${1:-}" == "--stop" ]]; then
-    stop_playback
-    exit 0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --stop) stop_playback; exit 0 ;;
+        --voice) VOICE="$2"; shift 2 ;;
+        --speaker) SPEAKER="$2"; shift 2 ;;
+        --speed) LENGTH_SCALE="$2"; shift 2 ;;
+        --full) TRUNCATE_CHARS=0; shift ;;
+        --list-voices)
+            for f in "$SCRIPT_DIR"/voices/*.onnx; do
+                n=$(basename "$f" .onnx)
+                sp=$(python3 -c "import json;print(json.load(open('$f.json')).get('num_speakers',1))" 2>/dev/null || echo "?")
+                [[ "$n" == "$VOICE" ]] && mark="*" || mark=" "
+                printf '%s %-36s %s Speaker\n' "$mark" "$n" "$sp"
+            done
+            exit 0 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unbekannte Option: $1" >&2; usage >&2; exit 1 ;;
+    esac
+done
+
+# Stimme auflösen: Name → voices/NAME.onnx, sonst Pfad
+if [[ "$VOICE" != *.onnx ]]; then
+    VOICE="$SCRIPT_DIR/voices/$VOICE.onnx"
 fi
+if [[ ! -f "$VOICE" ]]; then
+    echo "Stimme nicht gefunden: $VOICE" >&2
+    exit 1
+fi
+if [[ ! -f "$VOICE.json" ]]; then
+    echo "Voice-Config fehlt: $VOICE.json" >&2
+    exit 1
+fi
+# Samplerate aus der Voice-Config (low-Stimmen: 16000, medium/high: 22050)
+RATE=$(python3 -c "import json;print(json.load(open('$VOICE.json'))['audio']['sample_rate'])")
 
 stop_playback
 
@@ -68,6 +122,11 @@ t = re.sub(r"(?<!_)_([^_\n]+)_(?!_)", r"\1", t)
 t = re.sub(r"^#+\s*", "", t, flags=re.MULTILINE)
 t = re.sub(r"^\s*[-*+]\s+", "", t, flags=re.MULTILINE)
 t = re.sub(r"^\s*\d+\.\s+", "", t, flags=re.MULTILINE)
+# Tabellenzeilen: Pipes zu Kommas, Trennzeilen (|---|) raus
+t = re.sub(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$", "", t, flags=re.MULTILINE)
+t = re.sub(r"^\s*\|", "", t, flags=re.MULTILINE)
+t = re.sub(r"\|\s*$", ".", t, flags=re.MULTILINE)
+t = re.sub(r"\s*\|\s*", ", ", t)
 
 # URLs ganz raus (Kontext liefert oft schon „der Link …")
 t = re.sub(r"\s*https?://\S+", "", t)
@@ -75,7 +134,8 @@ t = re.sub(r"\s*https?://\S+", "", t)
 # Lange Hex-Hashes/IDs wegwerfen (>=7)
 t = re.sub(r"\b[a-f0-9]{7,}\b", "", t, flags=re.IGNORECASE)
 
-# Datei:Zeile → nur Dateiname (Zeile weg)
+# Datei:Zeile → nur Dateiname (Zeile weg), auch in Inline-Code ohne Endung
+t = re.sub(r"`([^`]*?):\d+(?:-\d+)?`", r"`\1`", t)
 t = re.sub(r"([\w.\-]+\.\w+):\d+(?:-\d+)?", r"\1", t)
 
 # Pfade auf Basename reduzieren
@@ -98,14 +158,27 @@ def ext_replace(m):
     return m.group(0)
 t = re.sub(r"\b([\w\-]+)\.(\w{1,5})\b", ext_replace, t)
 
+# Häufige Abkürzungen ausschreiben (bessere Aussprache, kein falscher Satzumbruch)
+abbr = {
+    r"\bz\.\s?B\.": "zum Beispiel", r"\bd\.\s?h\.": "das heißt", r"\bu\.\s?a\.": "unter anderem",
+    r"\bbzw\.": "beziehungsweise", r"\bca\.": "circa", r"\bevtl\.": "eventuell",
+    r"\bggf\.": "gegebenenfalls", r"\bvgl\.": "vergleiche", r"\bNr\.": "Nummer",
+    r"\bs\.\s?o\.": "siehe oben", r"\bs\.\s?u\.": "siehe unten", r"\binkl\.": "inklusive",
+    r"\bStr\.": "Straße", r"\bDr\.": "Doktor", r"\busw\.": "und so weiter",
+}
+for pat, rep in abbr.items():
+    t = re.sub(pat, rep, t)
+
 # Sätze splitten (eine Zeile pro Satz → Piper streamt)
 t = re.sub(r"\n{2,}", ". ", t)
 t = re.sub(r"\s+", " ", t).strip()
+t = re.sub(r"\s+([.,!?])", r"\1", t)   # verwaiste Leerzeichen vor Satzzeichen
+t = re.sub(r"[.,]\s*\.", ".", t)        # doppelte Punkte nach Absatz-Ersetzung
 
 if len(t) < min_chars:
     sys.exit(0)
 
-sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9])", t)
+sentences = re.split(r"(?<=[.!?:])\s+(?=[A-ZÄÖÜ0-9„\"])", t)
 sentences = [s.strip() for s in sentences if s.strip()]
 
 # Bei langen Antworten nur den ersten Satz vorlesen
@@ -123,8 +196,9 @@ rm -f "$TEXTFILE.raw"
 
 setsid bash -c "
     echo \$\$ > '$PIDFILE'
-    '$PIPER' --model '$VOICE' --length-scale $LENGTH_SCALE --output-raw < '$TEXTFILE' 2>/dev/null \
-        | paplay --raw --rate=22050 --format=s16le --channels=1
+    '$PIPER' --model '$VOICE' --speaker '$SPEAKER' --length-scale '$LENGTH_SCALE' \
+        --sentence-silence '$SENTENCE_SILENCE' --volume '$VOLUME' --output-raw < '$TEXTFILE' 2>/dev/null \
+        | paplay --raw --rate='$RATE' --format=s16le --channels=1
     rm -f '$PIDFILE'
 " >/dev/null 2>&1 < /dev/null &
 disown

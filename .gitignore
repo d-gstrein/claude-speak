@@ -2,3 +2,4 @@ venv/
 voices/*.onnx
 __pycache__/
 *.pyc
+samples/
